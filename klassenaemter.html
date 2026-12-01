@@ -96,6 +96,7 @@
 <main>
   <h1>Ämter-Rotation für die Klasse</h1>
   <p class="untertitel">Alles wird automatisch im Browser gespeichert – Datei einfach wieder öffnen, Daten sind noch da.</p>
+  <p class="hinweis" id="storage-warnung" style="display:none;">⚠️ Dieser Browser blockiert das automatische Speichern. Bitte nutze die Backup-Funktion unten und prüfe, ob der private Modus ausgeschaltet ist.</p>
 
   <section id="names-section">
     <h2>Schülerinnen und Schüler</h2>
@@ -114,6 +115,24 @@
   <section id="history-section">
     <h2>Vergangene Runden</h2>
     <div id="history"></div>
+  </section>
+
+  <section id="backup-section">
+    <h2>Backup (Sicherungskopie)</h2>
+    <p class="statistik">Sichert alle Namen, Einstellungen und den Verlauf – zum Beispiel um sie auf ein anderes Gerät zu übertragen oder falls der Browser die Daten vergisst.</p>
+    <div class="runde-aktion">
+      <button id="backup-export">💾 Backup erstellen</button>
+      <button id="backup-import-btn">📥 Backup laden</button>
+      <button id="backup-link">🔗 Stand als Link kopieren</button>
+    </div>
+    <textarea id="backup-text" rows="8" style="display:none; width:100%; margin-top:10px; font-family:monospace; font-size:0.8rem;" placeholder="Hier den Backup-Text einfügen oder den erstellten Text kopieren …"></textarea>
+    <div class="runde-aktion" id="backup-aktionen" style="display:none;">
+      <button class="primaer" id="backup-copy">Text kopieren</button>
+      <button id="backup-download">Als Datei herunterladen</button>
+      <button class="primaer" id="backup-load">Eingefügten Text laden</button>
+      <button id="backup-schliessen">Schließen</button>
+    </div>
+    <input type="file" id="backup-file" accept=".json,application/json" style="display:none;">
   </section>
 </main>
 
@@ -137,8 +156,15 @@ function lade() {
   return { kids: [], current: null, history: [] };
 }
 
+let speichernOk = true;
+
 function speichern() {
-  localStorage.setItem(SPEICHER, JSON.stringify(state));
+  try {
+    localStorage.setItem(SPEICHER, JSON.stringify(state));
+    speichernOk = true;
+  } catch (e) {
+    speichernOk = false;
+  }
 }
 
 function kindName(kidId) {
@@ -307,6 +333,10 @@ function render() {
     liste.appendChild(li);
   }
 
+  if (!speichernOk) {
+    document.getElementById('storage-warnung').style.display = 'block';
+  }
+
   const bereich = document.getElementById('current-round');
   bereich.innerHTML = '';
   if (!state.current) {
@@ -391,7 +421,133 @@ document.getElementById('current-round').addEventListener('click', e => {
   if (e.target.closest('#drucken')) window.print();
 });
 
+function backupOeffnen(modus) {
+  const feld = document.getElementById('backup-text');
+  const aktionen = document.getElementById('backup-aktionen');
+  feld.style.display = 'block';
+  aktionen.style.display = 'flex';
+  if (modus === 'export') {
+    feld.value = JSON.stringify(state);
+    document.getElementById('backup-load').style.display = 'none';
+    feld.readOnly = true;
+    feld.focus();
+    feld.select();
+  } else {
+    feld.value = '';
+    document.getElementById('backup-load').style.display = 'inline-block';
+    feld.readOnly = false;
+    feld.placeholder = 'Hier den Backup-Text einfügen (lange drücken → Einfügen) oder unten eine Datei auswählen …';
+    document.getElementById('backup-file').click();
+  }
+}
+
+function backupSchliessen() {
+  document.getElementById('backup-text').style.display = 'none';
+  document.getElementById('backup-aktionen').style.display = 'none';
+}
+
+function backupKopieren() {
+  const feld = document.getElementById('backup-text');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(feld.value).then(() => alert('Backup-Text kopiert. Füge ihn z. B. in eine E-Mail oder Notiz ein.'), () => {});
+  } else {
+    feld.focus();
+    feld.select();
+    alert('Bitte den markierten Text manuell kopieren (lange drücken → Kopieren).');
+  }
+}
+
+function backupHerunterladen() {
+  const blob = new Blob([document.getElementById('backup-text').value], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'klassenaemter-backup.json';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+function backupLaden(text) {
+  try {
+    const daten = JSON.parse(text);
+    if (!daten || !Array.isArray(daten.kids)) throw new Error('ungueltig');
+    state = normalisiere(daten);
+    speichern();
+    render();
+    backupSchliessen();
+    alert('Backup geladen: ' + state.kids.length + ' Kinder, ' + state.history.length + ' Runden.');
+  } catch (e) {
+    alert('Das konnte nicht gelesen werden. Bitte den kompletten Backup-Text einfügen (beginnt mit { und endet mit }).');
+  }
+}
+
+function normalisiere(daten) {
+  return {
+    kids: daten.kids.map(k => ({ id: k.id || String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8), name: String(k.name || 'Ohne Namen'), never: k.never || {} })),
+    current: daten.current || null,
+    history: Array.isArray(daten.history) ? daten.history : []
+  };
+}
+
+function testeSpeicher() {
+  try {
+    localStorage.setItem(SPEICHER + '-test', '1');
+    localStorage.removeItem(SPEICHER + '-test');
+    speichernOk = true;
+  } catch (e) {
+    speichernOk = false;
+  }
+}
+
+function standAusHash() {
+  const m = location.hash.match(/stand=([^&]+)/);
+  if (!m) return null;
+  try {
+    const daten = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+    return (daten && Array.isArray(daten.kids)) ? daten : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function standLinkKopieren() {
+  const daten = btoa(unescape(encodeURIComponent(JSON.stringify(state))));
+  const url = location.origin + location.pathname + '#stand=' + encodeURIComponent(daten);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(
+      () => alert('Link mit dem aktuellen Stand kopiert. Schicke ihn dir z. B. selbst per E-Mail oder speichere ihn als Lesezeichen – beim Öffnen des Links sind alle Daten wieder da.'),
+      () => prompt('Bitte diesen Link kopieren (lange drücken → Kopieren):', url)
+    );
+  } else {
+    prompt('Bitte diesen Link kopieren (lange drücken → Kopieren):', url);
+  }
+}
+
+testeSpeicher();
+const hashDaten = standAusHash();
+if (hashDaten && (!state.kids.length || confirm('Im Link wurde ein gespeicherter Stand gefunden (' + hashDaten.kids.length + ' Kinder). Diesen jetzt laden?'))) {
+  state = normalisiere(hashDaten);
+  speichern();
+}
+
 render();
+
+function backupDateiEinlesen(datei) {
+  const leser = new FileReader();
+  leser.onload = e => backupLaden(e.target.result);
+  leser.readAsText(datei);
+}
+
+document.getElementById('backup-export').addEventListener('click', () => backupOeffnen('export'));
+document.getElementById('backup-import-btn').addEventListener('click', () => backupOeffnen('import'));
+document.getElementById('backup-link').addEventListener('click', standLinkKopieren);
+document.getElementById('backup-copy').addEventListener('click', backupKopieren);
+document.getElementById('backup-download').addEventListener('click', backupHerunterladen);
+document.getElementById('backup-load').addEventListener('click', () => backupLaden(document.getElementById('backup-text').value));
+document.getElementById('backup-schliessen').addEventListener('click', backupSchliessen);
+document.getElementById('backup-file').addEventListener('change', e => {
+  if (e.target.files[0]) backupDateiEinlesen(e.target.files[0]);
+});
 </script>
 </body>
 </html>
